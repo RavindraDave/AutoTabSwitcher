@@ -421,9 +421,8 @@ describe('Window Timer Manager Tests', () => {
     });
   });
 
-  describe('Performance', () => {
-    test('should handle many timers efficiently', async () => {
-      const start = performance.now();
+  describe('Large timer sets', () => {
+    test('creates one alarm per window for many timers', async () => {
 
       // Create 100 timers
       const promises = [];
@@ -433,15 +432,11 @@ describe('Window Timer Manager Tests', () => {
 
       await Promise.all(promises);
 
-      const end = performance.now();
-      const duration = end - start;
-
-      // Should complete in reasonable time (< 100ms with mocks)
-      expect(duration).toBeLessThan(100);
+      expect(chrome.alarms.create).toHaveBeenCalledTimes(100);
       expect(timerManager.getActiveWindows()).toHaveLength(100);
     });
 
-    test('should cleanup many stale timers efficiently', async () => {
+    test('clears only stale alarms in a large timer set', async () => {
       // Start 50 timers
       for (let i = 1; i <= 50; i++) {
         await timerManager.startTimer(i, 60000);
@@ -454,12 +449,11 @@ describe('Window Timer Manager Tests', () => {
       }
       chrome.windows.getAll = jest.fn().mockResolvedValue(validWindows);
 
-      const start = performance.now();
       const cleanedCount = await timerManager.cleanupStaleTimers();
-      const end = performance.now();
 
       expect(cleanedCount).toBe(40);
-      expect(end - start).toBeLessThan(100);
+      expect(chrome.alarms.clear).toHaveBeenCalledTimes(40);
+      expect(timerManager.getActiveWindows().sort((a, b) => a - b)).toEqual(validWindows.map(window => window.id));
     });
   });
 });

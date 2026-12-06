@@ -140,12 +140,6 @@ describe('Options Page UI Controller', () => {
     // Mock window.confirm
     confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(true);
 
-    // Mock window.location.reload
-    Object.defineProperty(window, 'location', {
-      value: { reload: jest.fn() },
-      writable: true,
-    });
-
     // Default storage mock
     mockChrome.storage.local.get.mockResolvedValue({});
     mockChrome.storage.local.set.mockResolvedValue(undefined);
