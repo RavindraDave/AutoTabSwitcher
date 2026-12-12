@@ -45,6 +45,17 @@ export class WindowTimerManager {
     });
   }
 
+  /** Adopt a surviving periodic alarm without moving its next deadline. */
+  async ensureTimer(windowId: number, delayMs: number, alarms: chrome.alarms.Alarm[]): Promise<void> {
+    const alarm = alarms.find(item => item.name === this.getAlarmName(windowId));
+    if (alarm?.periodInMinutes === delayMs / 60000) {
+      this.stoppingWindows.delete(windowId);
+      this.windowTimers.set(windowId, alarm.scheduledTime - delayMs);
+      return;
+    }
+    await this.startTimer(windowId, delayMs);
+  }
+
   /**
    * Stop a timer for a specific window
    * SECURITY: Verifies alarm was successfully cleared

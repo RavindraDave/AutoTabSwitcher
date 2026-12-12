@@ -6,7 +6,7 @@
  * All state is persisted in chrome.storage.local.
  */
 
-import { DEFAULT_ENABLED, MIN_DELAY_MS_PRODUCTION } from './core/constants.js';
+import { ALARM_NAME, DEFAULT_ENABLED, MIN_ALARM_DELAY_MS, MIN_DELAY_MS_PRODUCTION } from './core/constants.js';
 import { initializeStorage, getSettings, migrateToSwitchingMode, getSwitchingMode, isValidWindowId, windowExists } from './core/storage.js';
 import { setupActivityListeners, isPaused } from './core/activity-tracker.js';
 import { isManuallyPaused, clearManualPause, toggleManualPause } from './core/manual-pause-tracker.js';
@@ -196,32 +196,22 @@ async function handleWindowModeToggle(
   delayTime: number
 ): Promise<void> {
   try {
-    // Stop all existing window timers first
-    await windowTimerManager.stopAllTimers();
+    const alarms = await chrome.alarms.getAll();
+    for (const alarm of alarms) {
+      const id = WindowTimerManager.getWindowIdFromAlarm(alarm.name);
+      if (id !== null && !windowStates[id]?.enabled) {
+        await windowTimerManager.stopTimer(id);
+      }
+    }
 
-    // Start timers for enabled windows
-    for (const [windowIdStr, state] of Object.entries(windowStates)) {
-      const windowId = parseInt(windowIdStr);
-      // SECURITY: Validate windowId before operations
-      if (!isValidWindowId(windowId)) {
-        await logger.warn('WindowMode', 'Invalid windowId in windowStates', {
-          windowIdStr
-        });
+    for (const [key, state] of Object.entries(windowStates)) {
+      const id = Number(key);
+      if (!state.enabled || !isValidWindowId(id)) continue;
+      if (!(await windowExists(id))) {
+        await windowTimerManager.stopTimer(id);
         continue;
       }
-
-      // SECURITY: Verify window still exists before starting timer
-      if (state.enabled) {
-        const exists = await windowExists(windowId);
-        if (exists) {
-          await windowTimerManager.startTimer(windowId, delayTime);
-          await logger.info('WindowMode', 'Started timer for window', { windowId, delayTime });
-        } else {
-          await logger.warn('WindowMode', 'Window no longer exists, skipping timer start', {
-            windowId
-          });
-        }
-      }
+      await windowTimerManager.ensureTimer(id, delayTime, alarms);
     }
   } catch (error) {
     await logger.error('WindowMode', 'Error in handleWindowModeToggle', {
@@ -647,4 +637,17 @@ chrome.commands.onCommand.addListener(async (command) => {
 
 // Initialize on script load (when service worker starts)
 // Run migration first to ensure switchingMode is set
-migrateToSwitchingMode().then(() => toggleTabSwitcher());
+async function restoreSwitcherOnWorkerStart(): Promise<void> {
+    await migrateToSwitchingMode();
+    const settings = await getSettings(['enabled', 'delayTime', 'switchingMode', 'operatingMode']);
+    if (settings.enabled && getSwitchingMode(settings) === 'global' && settings.delayTime! >= MIN_ALARM_DELAY_MS) {
+        const alarm = await chrome.alarms.get(ALARM_NAME);
+        // A due periodic alarm can be the event that woke this worker.
+        // Keep its schedule and let its listener complete the pending switch.
+        if (alarm?.periodInMinutes === settings.delayTime! / 60000) {
+            return;
+        }
+    }
+    await toggleTabSwitcher();
+}
+restoreSwitcherOnWorkerStart();
