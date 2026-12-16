@@ -364,7 +364,7 @@ Supports sub-30-second delays with automatic environment detection:
 
 ### Prerequisites
 
-- Node.js v14 or higher
+- Node.js 22.12+ or 24 LTS
 - npm or yarn
 - Chrome/Chromium browser
 
@@ -607,7 +607,7 @@ This error occurs when trying to load the unpacked extension before building it.
 
 ### Build errors
 
-1. Ensure Node.js 14+ installed: `node --version`
+1. Ensure Node.js 22.12+ or 24 LTS installed: `node --version`
 2. Delete and reinstall: `rm -rf node_modules && npm install`
 3. Clear build: `npm run clean && npm run build`
 
