@@ -176,11 +176,12 @@ class ScheduleManager {
     try {
       // Check date range (if specified)
       if (schedule.dateRange) {
-        // Strip time component for date-only comparison
-        const currentDateOnly = new Date(currentDate.getFullYear(), currentDate.getMonth(), currentDate.getDate());
-        const startDate = new Date(schedule.dateRange.start);
-        const endDate = new Date(schedule.dateRange.end);
-        if (currentDateOnly < startDate || currentDateOnly > endDate) {
+        // Form a date-only key from local fields. Parsing YYYY-MM-DD directly
+        // mixes UTC midnight with local midnight and shifts boundary dates.
+        const day = Date.UTC(currentDate.getFullYear(), currentDate.getMonth(), currentDate.getDate());
+        const startDate = Date.parse(schedule.dateRange.start);
+        const endDate = Date.parse(schedule.dateRange.end);
+        if (day < startDate || day > endDate) {
           return false;
         }
       }

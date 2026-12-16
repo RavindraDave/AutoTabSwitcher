@@ -6,7 +6,7 @@
  * All state is persisted in chrome.storage.local.
  */
 
-import { DEFAULT_ENABLED, MIN_DELAY_MS_PRODUCTION } from './core/constants.js';
+import { ALARM_NAME, DEFAULT_ENABLED, MIN_ALARM_DELAY_MS, MIN_DELAY_MS_PRODUCTION } from './core/constants.js';
 import { initializeStorage, getSettings, migrateToSwitchingMode, getSwitchingMode, isValidWindowId, windowExists } from './core/storage.js';
 import { setupActivityListeners, isPaused } from './core/activity-tracker.js';
 import { isManuallyPaused, clearManualPause, toggleManualPause } from './core/manual-pause-tracker.js';
@@ -822,6 +822,52 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   return true;
 });
 
-// Initialize on script load (when service worker starts)
-// Run migration first to ensure switchingMode is set
-migrateToSwitchingMode().then(() => toggleTabSwitcher());
+// A periodic alarm can be the event that woke the worker. Do not move its
+// deadline just because the worker's in-memory state has been recreated.
+async function restoreSwitcherOnWorkerStart(): Promise<void> {
+  await migrateToSwitchingMode();
+  const data = await getSettings(['enabled', 'delayTime', 'switchingMode', 'operatingMode', 'windowMode', 'windowStates', 'tabDelays']);
+  const baseDelay = data.delayTime ?? DEFAULT_DELAY_TIME;
+  const windowStates = data.windowStates ?? {};
+  const hasPerTabDelays = Object.keys(data.tabDelays ?? {}).length > 0;
+  const activeUrl = async (windowId: number | undefined): Promise<string | undefined> => {
+    if (!hasPerTabDelays || windowId === undefined) return undefined;
+    const [tab] = await chrome.tabs.query({ active: true, windowId });
+    return tab?.url;
+  };
+
+  if (getSwitchingMode(data) === 'global') {
+    if (!(data.enabled ?? DEFAULT_ENABLED)) {
+      await toggleTabSwitcher();
+      return;
+    }
+
+    const focusedId = hasPerTabDelays ? (await chrome.windows.getLastFocused())?.id : undefined;
+    const effective = await getEffectiveDelay(baseDelay, undefined, undefined, await activeUrl(focusedId));
+    const delay = Math.max(effective.delay, MIN_DELAY_MS_PRODUCTION);
+    const alarm = delay >= MIN_ALARM_DELAY_MS ? await chrome.alarms.get(ALARM_NAME) : undefined;
+    if (alarm?.periodInMinutes !== delay / 60000) {
+      await toggleHybridTimer(true, delay, MIN_DELAY_MS_PRODUCTION);
+    }
+    return;
+  }
+
+  for (const alarm of await chrome.alarms.getAll()) {
+    const id = WindowTimerManager.getWindowIdFromAlarm(alarm.name);
+    if (id !== null && !windowStates[id]?.enabled) await windowTimerManager.stopTimer(id);
+  }
+
+  for (const [key, state] of Object.entries(windowStates)) {
+    const id = Number(key);
+    if (!state.enabled || !isValidWindowId(id)) continue;
+    if (!(await windowExists(id))) {
+      await windowTimerManager.stopTimer(id);
+      continue;
+    }
+    const effective = await getEffectiveDelay(baseDelay, id, windowStates, await activeUrl(id));
+    await windowTimerManager.ensureTimer(id, effective.delay);
+  }
+}
+void restoreSwitcherOnWorkerStart().catch(error => logger.error('Lifecycle', 'Failed to restore timers on worker wake', {
+  error: error instanceof Error ? error.message : String(error),
+}));
